@@ -106,3 +106,27 @@ html,body{width:100%;height:100%;overflow:hidden;background:#1b4a7a;font-family:
 .load-card{display:flex;flex-direction:column;align-items:center;gap:14px;font-size:28px;-webkit-text-stroke:4px #0c1a3a;paint-order:stroke fill}
 .spinner{width:56px;height:56px;border-radius:50%;border:7px solid rgba(255,255,255,.25);border-top-color:#ffc229;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+/* ===== evolve button ===== */
+.evolve-btn{position:absolute;left:18px;top:122px;pointer-events:auto;cursor:pointer;border:0;display:flex;align-items:center;gap:8px;padding:6px 14px 7px 7px;border-radius:16px;overflow:hidden;
+ font-family:"Lilita",sans-serif;color:#fff;
+ background:linear-gradient(180deg,#d98cff 0%,#9b3cf0 45%,#6418b8 100%);
+ box-shadow:0 0 0 3px #22053f,0 5px 0 #22053f,0 9px 16px rgba(0,0,0,.4),inset 0 2px 0 rgba(255,230,255,.7),inset 0 -4px 6px rgba(40,0,80,.45),0 0 18px rgba(210,110,255,.55);
+ transition:transform .08s}
+.evolve-btn:active{transform:translateY(3px) scale(.97)}
+.evo-ico{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none;
+ background:radial-gradient(circle at 40% 30%,#fff3c0,#ffb320 55%,#d0560a);box-shadow:0 0 0 3px #3a1204,inset 0 2px 0 #fffbe0,0 0 12px rgba(255,190,60,.8)}
+.evo-ico svg{width:28px;height:28px;filter:drop-shadow(0 1px 0 rgba(0,0,0,.35));animation:evoBob 1.4s ease-in-out infinite}
+@keyframes evoBob{50%{transform:translateY(-2px)}}
+.evo-txt{display:flex;flex-direction:column;align-items:flex-start;line-height:1}
+.evo-txt b{font-weight:400;font-size:21px;letter-spacing:.5px;paint-order:stroke fill;-webkit-text-stroke:4px #22053f;text-shadow:0 2px 0 #22053f}
+.evo-txt small{font-size:12px;color:#ffe9a0;paint-order:stroke fill;-webkit-text-stroke:3px #22053f;margin-top:2px}
+.evolve-btn kbd{font-family:"Lilita",sans-serif;font-size:12px;color:#22053f;background:linear-gradient(180deg,#fff,#d8c8f0);border-radius:6px;padding:2px 6px;box-shadow:0 2px 0 #22053f;margin-left:2px}
+.evolve-btn .shine{position:absolute;top:0;bottom:0;left:-60%;width:40%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-20deg);animation:evoShine 3.2s ease-in-out infinite;pointer-events:none}
+@keyframes evoShine{0%,70%{left:-60%}100%{left:130%}}
+.evolve-btn.loading .shine{animation:evoShine .7s linear infinite}
+.evolve-btn.loading .evo-txt small::after{content:" …"}
+.evolve-btn.loading{filter:saturate(.75) brightness(1.08)}
+/* mega stage badge */
+.stage-ribbon.mega{background:linear-gradient(180deg,#fff2a0,#ffb320 50%,#e2560c);box-shadow:0 0 0 3px #3a1204,0 3px 0 #3a1204,inset 0 2px 0 #fffbe0,0 0 14px rgba(255,180,40,.8)}
+.evo-pips i.mega{background:linear-gradient(135deg,#ffffff,#ffd23a 45%,#ff7a10);box-shadow:0 0 0 2px #2a0a02,0 0 10px #ffb020,0 0 4px #fff}
