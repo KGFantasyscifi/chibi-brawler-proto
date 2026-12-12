@@ -394,19 +394,50 @@ let shake = 0;
 
 // ---------------- input ----------------
 const input = { move: new THREE.Vector2(), aim: null, aimActive: false, keys: {}, mouseAim: null, fireQueued: false, demoMove: null, demoAim: null };
-function stick(el, onMove, onRelease) {
-  const knob = el.querySelector('.stick-knob'); let id = null, cx = 0, cy = 0; const R = 70;
-  const set = (dx, dy) => { knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)'; };
-  el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); const r = el.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; move(e); });
-  const move = e => { if (e.pointerId !== id) return; let dx = e.clientX - cx, dy = e.clientY - cy; const l = Math.hypot(dx, dy); if (l > R) { dx *= R / l; dy *= R / l; } set(dx, dy); onMove(dx / R, dy / R); };
-  el.addEventListener('pointermove', move);
-  const up = e => { if (e.pointerId !== id) return; id = null; set(0, 0); onRelease(); };
-  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-  return { set: (x, y) => set(x * R, y * R) };
+// Brawl Stars-style floating joysticks: touch anywhere on the left half to move, right half to aim.
+const STICK_R = 70, DEADZONE = .12, TAP_MS = 180, TAP_DRAG = .25;
+function floatStick(el) {
+  const knob = el.querySelector('.stick-knob'); let rest = null, off = { x: 0, y: 0 };
+  const measure = () => { const t = el.style.transform; el.style.transform = 'none'; const r = el.getBoundingClientRect(); el.style.transform = t; rest = { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+  return {
+    get rest() { if (!rest) measure(); return rest; }, measure,
+    spawn(x, y) { if (!rest) measure(); el.classList.add('live'); el.style.transition = 'none'; off = { x: x - rest.x, y: y - rest.y }; el.style.transform = 'translate(' + off.x + 'px,' + off.y + 'px)'; },
+    knob(dx, dy) { knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)'; },
+    release() { el.classList.remove('live'); el.style.transition = 'transform .22s cubic-bezier(.2,.8,.3,1)'; el.style.transform = 'translate(0px,0px)'; knob.style.transition = 'transform .12s'; knob.style.transform = 'translate(0px,0px)'; setTimeout(() => { knob.style.transition = ''; }, 140); },
+    set(x, y) { knob.style.transform = 'translate(' + x * STICK_R + 'px,' + y * STICK_R + 'px)'; },
+  };
 }
-const moveStick = stick(document.getElementById('move-stick'), (x, y) => input.move.set(x, y), () => input.move.set(0, 0));
-const aimStick = stick(document.getElementById('aim-stick'), (x, y) => { input.aim = new THREE.Vector2(x, y); input.aimActive = true; },
-  () => { if (input.aim && input.aim.length() > .15) fireDir(new THREE.Vector3(input.aim.x, 0, input.aim.y)); else autoFire(); input.aim = null; input.aimActive = false; });
+const moveStick = floatStick(document.getElementById('move-stick'));
+const aimStick = floatStick(document.getElementById('aim-stick'));
+addEventListener('resize', () => { moveStick.measure(); aimStick.measure(); });
+const touches = new Map(); // pointerId -> {side, cx, cy, t0, maxD}
+function stickVec(tch, e) { let dx = e.clientX - tch.cx, dy = e.clientY - tch.cy; const l = Math.hypot(dx, dy);
+  if (l > STICK_R) { // drag the base along so the stick never "runs out" (Brawl Stars feel)
+    const k = (l - STICK_R) / l; tch.cx += dx * k; tch.cy += dy * k; (tch.side === 'L' ? moveStick : aimStick).spawn(tch.cx, tch.cy); dx = e.clientX - tch.cx; dy = e.clientY - tch.cy; }
+  return { dx, dy, m: Math.min(1, Math.hypot(dx, dy) / STICK_R) }; }
+const UI_SEL = 'button,.super-btn,.evolve-btn,.round-btn,.hero-badge,.top-center,.top-right';
+addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') return; if (e.target.closest && e.target.closest(UI_SEL)) return;
+  document.body.classList.add('touch');
+  const side = e.clientX < innerWidth / 2 ? 'L' : 'R';
+  for (const t of touches.values()) if (t.side === side) return; // one stick per side
+  e.preventDefault(); touches.set(e.pointerId, { side, cx: e.clientX, cy: e.clientY, t0: performance.now(), maxD: 0 });
+  (side === 'L' ? moveStick : aimStick).spawn(e.clientX, e.clientY);
+  if (side === 'R') { input.aim = null; input.aimActive = true; }
+}, { passive: false });
+addEventListener('pointermove', e => { const t = touches.get(e.pointerId); if (!t) return; e.preventDefault();
+  const v = stickVec(t, e); t.maxD = Math.max(t.maxD, v.m); const st = t.side === 'L' ? moveStick : aimStick; st.knob(v.dx, v.dy);
+  const n = v.m > 1e-4 ? 1 / (v.m * STICK_R) : 0;
+  if (t.side === 'L') { // deadzone + smooth analog response curve
+    const a = v.m < DEADZONE ? 0 : Math.pow((v.m - DEADZONE) / (1 - DEADZONE), .8); input.move.set(v.dx * n * a, v.dy * n * a);
+  } else { input.aim = v.m > TAP_DRAG ? new THREE.Vector2(v.dx * n * v.m, v.dy * n * v.m) : null; }
+}, { passive: false });
+function endTouch(e) { const t = touches.get(e.pointerId); if (!t) return; touches.delete(e.pointerId);
+  if (t.side === 'L') { input.move.set(0, 0); moveStick.release(); return; }
+  const quick = performance.now() - t.t0 < TAP_MS || t.maxD < TAP_DRAG;
+  if (!quick && input.aim && input.aim.length() > .15) fireDir(new THREE.Vector3(input.aim.x, 0, input.aim.y)); else autoFire();
+  input.aim = null; input.aimActive = false; aimStick.release(); }
+addEventListener('pointerup', endTouch); addEventListener('pointercancel', endTouch);
 document.getElementById('super-btn').addEventListener('pointerdown', () => activateMega());
 addEventListener('keydown', e => { input.keys[e.code] = true; if (e.code === 'Space') { e.preventDefault(); activateMega(); } });
 addEventListener('keyup', e => { input.keys[e.code] = false; });
@@ -415,7 +446,7 @@ canvas.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') ret
   const p = new THREE.Vector3(); if (ray.ray.intersectPlane(groundPlane, p)) input.mouseAim = p; });
 canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && e.button === 0 && input.mouseAim) fireDir(input.mouseAim.clone().sub(hero.pos).setY(0)); });
 
-function autoFire() { let best = null, bd = RANGE + 1; for (const e of enemies) if (e.alive) { const d = e.pos.distanceTo(hero.pos); if (d < bd) { bd = d; best = e; } }
+function autoFire() { let best = null, bd = RANGE * .95; for (const e of enemies) if (e.alive) { const d = e.pos.distanceTo(hero.pos); if (d < bd) { bd = d; best = e; } }
   fireDir(best ? best.pos.clone().sub(hero.pos).setY(0) : new THREE.Vector3(Math.sin(hero.facing), 0, Math.cos(hero.facing))); }
 function fireDir(dir) {
   if (hero.ammo < 1 || hero.attackT >= 0 && hero.attackT < .3 || dir.lengthSq() < 1e-4) return false;
@@ -458,7 +489,17 @@ function killEnemy(e) {
 function blocked(x, z, r) { for (const c of colliders) { if (c.crate && !c.alive) continue;
   if (c.round) { if (Math.hypot(x - c.x, z - c.z) < c.hx + r) return c; continue; }
   if (Math.abs(x - c.x) < c.hx + r && Math.abs(z - c.z) < c.hz + r) return c; } return null; }
-function moveWithCollide(pos, dx, dz, r) { if (!blocked(pos.x + dx, pos.z, r)) pos.x += dx; if (!blocked(pos.x, pos.z + dz, r)) pos.z += dz;
+function moveWithCollide(pos, dx, dz, r) {
+  // sub-stepped circle-vs-box / circle-vs-circle resolution: push out along the contact normal so the hero slides around corners
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (r * .5)));
+  for (let s = 0; s < n; s++) { pos.x += dx / n; pos.z += dz / n;
+    for (let it = 0; it < 2; it++) for (const c of colliders) { if (c.crate && !c.alive) continue;
+      if (c.round) { const ox = pos.x - c.x, oz = pos.z - c.z, d = Math.hypot(ox, oz), R = c.hx + r; if (d < R && d > 1e-5) { pos.x = c.x + ox / d * R; pos.z = c.z + oz / d * R; } continue; }
+      const qx = THREE.MathUtils.clamp(pos.x, c.x - c.hx, c.x + c.hx), qz = THREE.MathUtils.clamp(pos.z, c.z - c.hz, c.z + c.hz);
+      let ox = pos.x - qx, oz = pos.z - qz, d = Math.hypot(ox, oz);
+      if (d < r) { if (d < 1e-5) { const px = c.hx - Math.abs(pos.x - c.x), pz = c.hz - Math.abs(pos.z - c.z);
+          if (px < pz) pos.x = c.x + (Math.sign(pos.x - c.x) || 1) * (c.hx + r); else pos.z = c.z + (Math.sign(pos.z - c.z) || 1) * (c.hz + r); continue; }
+        const k = (r - d) / d; pos.x += ox * k; pos.z += oz * k; } } }
   const lim = HALF - r; pos.x = THREE.MathUtils.clamp(pos.x, -lim, lim); pos.z = THREE.MathUtils.clamp(pos.z, -lim, lim); }
 
 // ---------------- HUD refs ----------------
@@ -476,17 +517,19 @@ function update(dt) {
   else { mv.copy(input.move); const k = input.keys; mv.x += (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0); mv.y += (k.KeyS ? 1 : 0) - (k.KeyW ? 1 : 0); }
   if (mv.length() > 1) mv.normalize();
   const target = new THREE.Vector3(mv.x, 0, mv.y).multiplyScalar(hero.speed * (hero.megaT > 0 ? 1.1 : 1));
-  hero.vel.lerp(target, 1 - Math.exp(-14 * dt));
+  const accel = target.lengthSq() > hero.vel.lengthSq() ? 20 : 26; hero.vel.lerp(target, 1 - Math.exp(-accel * dt)); hero.moveMag = mv.length();
   moveWithCollide(hero.pos, hero.vel.x * dt, hero.vel.z * dt, .55);
   const spd = hero.vel.length();
-  if (spd > .4 && !(hero.attackT >= 0 && hero.attackT < .45)) hero.targetFacing = Math.atan2(hero.vel.x, hero.vel.z);
-  let df = hero.targetFacing - hero.facing; df = Math.atan2(Math.sin(df), Math.cos(df)); hero.facing += df * (1 - Math.exp(-16 * dt));
+  const aimingNow = input.demoAim || (input.aimActive && input.aim && input.aim.length() > .15);
+  if (aimingNow) { const ad = input.demoAim || input.aim; hero.targetFacing = Math.atan2(ad.x, ad.y); }
+  else if (spd > .4 && !(hero.attackT >= 0 && hero.attackT < .45)) hero.targetFacing = Math.atan2(hero.vel.x, hero.vel.z);
+  let df = hero.targetFacing - hero.facing; df = Math.atan2(Math.sin(df), Math.cos(df)); hero.facing += df * (1 - Math.exp(-(aimingNow ? 28 : 18) * dt));
   hero.root.position.copy(hero.pos); hero.root.rotation.y = 0; if (heroModel) heroModel.rotation.y = hero.facing;
   // bush hiding (translucent while inside)
   let inBush = false; for (const b of bushes) if (Math.abs(hero.pos.x - b.x) < b.hw * 1.0 && Math.abs(hero.pos.z - b.z) < b.hd * 1.0) inBush = true;
   // --- locomotion blend (1D blend tree: idle <-> run by speed) + upper-body attack layer
   if (mixer) {
-    const b = THREE.MathUtils.clamp(spd / hero.speed, 0, 1); hero.loco += (b - hero.loco) * (1 - Math.exp(-10 * dt));
+    const b = THREE.MathUtils.clamp(spd / hero.speed, 0, 1); hero.loco += (b - hero.loco) * (1 - Math.exp(-dt / .12));
     let atkW = 0;
     if (hero.attackT >= 0) { hero.attackT += dt; const t = hero.attackT; atkW = t < .06 ? t / .06 : (t > .5 ? Math.max(0, 1 - (t - .5) / .16) : 1);
       if (hero.pendingShot && t >= hero.pendingShot.at) { releaseShot(hero.pendingShot.dir); hero.pendingShot = null; }
@@ -495,8 +538,15 @@ function update(dt) {
     acts.idleL.setEffectiveWeight(1 - w); acts.runL.setEffectiveWeight(w);
     acts.idleU.setEffectiveWeight((1 - w) * (1 - atkW)); acts.runU.setEffectiveWeight(w * (1 - atkW));
     acts.attack.setEffectiveWeight(atkW);
-    const rs = .7 + .5 * w; acts.runL.timeScale = acts.runU.timeScale = rs;
+    const rs = THREE.MathUtils.lerp(.8, 1.12, THREE.MathUtils.clamp(hero.moveMag || b, 0, 1)); acts.runL.timeScale = acts.runU.timeScale = rs;
     mixer.update(dt);
+    // footstep dust puffs on run contact frames (phase 0 and .5 of the run cycle)
+    const dur = acts.runL.getClip().duration || 1, ph = (acts.runL.time % dur) / dur;
+    if (w > .55 && spd > hero.speed * .5) { const prev = hero.stepPh ?? ph;
+      for (const c of [0, .5]) { const crossed = c === 0 ? ph < prev : prev < .5 && ph >= .5; if (!crossed) continue;
+        const side = c === 0 ? 1 : -1, f = hero.facing, bk = hero.vel.clone().setY(0).normalize().multiplyScalar(-.35), sx = Math.cos(f) * .22 * side, sz = -Math.sin(f) * .22 * side, s = hero.modelH ? hero.modelH / 2.4 : 1;
+        for (let k = 0; k < 7; k++) smoke.emit({ p: new THREE.Vector3(hero.pos.x + sx + bk.x + rand(-.12, .12), .2, hero.pos.z + sz + bk.z + rand(-.12, .12)), vel: new THREE.Vector3(-hero.vel.x * .12 + rand(-.6, .6), rand(.4, 1.1), -hero.vel.z * .12 + rand(-.6, .6)), life: rand(.5, .8), s0: .75 * s, s1: 1.7 * s, c0: C(0xffffff), c1: C(0xeee6d6), a: 1, drag: .9 }); } }
+    hero.stepPh = ph;
   }
   // reload
   if (hero.ammo < 3) { hero.reload += dt * (hero.megaT > 0 ? 1.8 : 1); if (hero.reload >= 1.1) { hero.reload = 0; hero.ammo = Math.min(3, hero.ammo + 1); } } else hero.reload = 0;
@@ -583,7 +633,8 @@ function update(dt) {
   for (const b of bushes) { b.t += dt; b.g.rotation.z = Math.sin(b.t * 1.3) * .015; }
   fx.update(dt); smoke.update(dt); updateRings(dt); updatePillars(dt); updateDmgs(dt);
   // camera follow
-  const camT = hero.pos.clone().add(new THREE.Vector3(0, 0, .6)); camTarget.lerp(camT, 1 - Math.exp(-6 * dt));
+  const look = hero.vel.clone().multiplyScalar(.16); if (aimDir) look.addScaledVector(aimDir.clone().normalize(), .7); hero.look = (hero.look || new THREE.Vector3()).lerp(look, 1 - Math.exp(-4 * dt));
+  const camT = hero.pos.clone().add(new THREE.Vector3(0, 0, .6)).add(hero.look); camTarget.lerp(camT, 1 - Math.exp(-7 * dt));
   shake = Math.max(0, shake - dt * 1.6);
   camera.position.copy(camTarget).add(camOffset).add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(shake * .35));
   camera.lookAt(camTarget.x, camTarget.y + .6, camTarget.z);
@@ -708,6 +759,7 @@ window.__demo = {
   advance(sec, dt = 1 / 60) { const n = Math.round(sec / dt); for (let k = 0; k < n; k++) update(dt); render(); },
   setHero(x, z, facingDeg) { hero.pos.set(x, 0, z); hero.vel.set(0, 0, 0); if (facingDeg != null) hero.facing = hero.targetFacing = THREE.MathUtils.degToRad(facingDeg); camTarget.set(x, 0, z + .6); },
   move(x, z) { input.demoMove = (x || z) ? new THREE.Vector2(x, z) : null; moveStick.set(x * .8, z * .8); },
+  tap() { autoFire(); },
   aim(x, z) { input.demoAim = (x || z) ? new THREE.Vector2(x, z).normalize() : null; if (input.demoAim) aimStick.set(input.demoAim.x * .75, input.demoAim.y * .75); else aimStick.set(0, 0); },
   fire(x, z) { hero.ammo = Math.max(hero.ammo, 1); return fireDir(new THREE.Vector3(x, 0, z)); },
   fillMega(v = 1) { hero.mega = v; }, mega() { hero.mega = 1; return activateMega(); },
@@ -716,8 +768,8 @@ window.__demo = {
   set(o) { Object.assign(hero, o); },
   evolve(to) { return evolve(to); }, preloadAll,
   modelInfo() { return models.map((m, i) => m ? { i, h: +m.height.toFixed(3), rawH: +m.rawH.toFixed(3), feetY: +m.feetY.toFixed(3), clips: m.clips.join(','), portrait: !!m.portrait } : null); },
-  state() { return { stage: hero.stage, model: curModelIdx, loaded: models.map(m => !!m), maxHp: hero.maxHp, clips: window.__clips, hero: { x: hero.pos.x, z: hero.pos.z, ammo: hero.ammo, mega: hero.mega, megaT: hero.megaT, scale: hero.scale, loco: hero.loco },
+  state() { return { input: { move: [input.move.x, input.move.y], aimActive: input.aimActive, touches: touches.size }, stage: hero.stage, model: curModelIdx, loaded: models.map(m => !!m), maxHp: hero.maxHp, clips: window.__clips, hero: { x: hero.pos.x, z: hero.pos.z, ammo: hero.ammo, mega: hero.mega, megaT: hero.megaT, scale: hero.scale, loco: hero.loco },
     weights: mixer ? Object.fromEntries(Object.entries(acts).map(([k, a]) => [k, +a.getEffectiveWeight().toFixed(2)])) : null,
-    enemies: enemies.map(e => ({ n: e.def.name, hp: e.hp, alive: e.alive })), shots: shots.length, particles: fx.items.length, errors,
+    enemies: enemies.map(e => ({ n: e.def.name, hp: e.hp, alive: e.alive })), shots: shots.length, particles: fx.items.length, smoke: smoke.items.length, stepPh: hero.stepPh, errors,
     gl: renderer.getContext().getParameter(renderer.getContext().VERSION), calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; },
 };
