@@ -374,13 +374,13 @@ pillarTex.wrapS = THREE.RepeatWrapping;
 const pillars = [];
 function evolutionBurst(big = true) {
   const p = hero.pos.clone();
-  for (const [r, col, life] of [[1.1, 0xffb030, .95], [.6, 0xfff2b0, .8]]) {
+  for (const [r, col, life, op] of [[1.1, 0xff9a20, .95, .55], [.55, 0xffd870, .8, .45]]) {
     const geo = new THREE.CylinderGeometry(r, r * 1.15, 11, 32, 1, true); geo.translate(0, 5.5, 0);
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: pillarTex, color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-    m.position.set(p.x, 0, p.z); scene.add(m); pillars.push({ m, age: 0, life });
+    m.position.set(p.x, 0, p.z); scene.add(m); pillars.push({ m, age: 0, life, op });
   }
   groundRing(p, 0xffa020, .5, big ? 8 : 6, .85, .1); groundRing(p, 0xfff0a0, .3, 4.5, .6, .12);
-  flash(p.clone().setY(1.6), 0xffc860, 1, 5.5, .45);
+  flash(p.clone().setY(1.6), 0xffb040, 1, 4.2, .35);
   for (let k = 0; k < 130; k++) { const a = Math.random() * Math.PI * 2, rr = rand(.2, 1.1);
     fx.emit({ p: p.clone().add(new THREE.Vector3(Math.cos(a) * rr, rand(0, .6), Math.sin(a) * rr)), vel: new THREE.Vector3(Math.cos(a) * rand(.5, 2.5), rand(3, 10), Math.sin(a) * rand(.5, 2.5)), life: rand(.6, 1.3), s0: rand(.25, .5), s1: .04, c0: GOLD0, c1: FIRE1, drag: .45 }); }
   for (let k = 0; k < 50; k++) { const a = Math.random() * Math.PI * 2, sp = rand(5, 9);
@@ -389,7 +389,7 @@ function evolutionBurst(big = true) {
 }
 function updatePillars(dt) { for (let k = pillars.length - 1; k >= 0; k--) { const q = pillars[k]; q.age += dt; const t = q.age / q.life;
   if (t >= 1) { scene.remove(q.m); q.m.geometry.dispose(); q.m.material.dispose(); pillars.splice(k, 1); continue; }
-  const w = t < .15 ? .3 + t / .15 * .9 : 1.2 - (t - .15) * .9; q.m.scale.set(w, .4 + Math.min(1, t * 4) * .8, w); q.m.material.opacity = t < .1 ? t / .1 : 1 - (t - .1) / .9; q.m.material.map.offset.x += dt * .6; } }
+  const w = t < .15 ? .3 + t / .15 * .9 : 1.2 - (t - .15) * .9; q.m.scale.set(w, .4 + Math.min(1, t * 4) * .8, w); q.m.material.opacity = q.op * (t < .1 ? t / .1 : 1 - (t - .1) / .9); q.m.material.map.offset.x += dt * .6; } }
 let shake = 0;
 
 // ---------------- input ----------------
